@@ -1,7 +1,9 @@
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { PaseoAgentCreateOptions } from "@getpaseo/client";
+import type { PluginHookContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
+
+type PaseoAgentCreateOptions = Parameters<PluginHookContext["paseo"]["agents"]["create"]>[0];
 
 interface DeskApi {
   template(): Promise<{ cwd: string; provider: string; model: string | null }>;
