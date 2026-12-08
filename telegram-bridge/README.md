@@ -92,20 +92,16 @@ agent's last tool call. A failed or canceled turn is reported as such.
 
 ## Follow-ups
 
-The agent can post to a chat from any turn, for example when a background task it started has
-finished, or another agent has messaged it with news. A line of its final reply that is exactly
-`[[telegram: <chat id>]]` is taken out of the text, and the reply goes to that chat, not as a reply
-to a message. Each Telegram prompt names the chat's id in that line. One reply can name several
-chats. Put each marker before its section to send that section only to its named chat.
-A turn answering a Telegram message can only post to that chat; markers naming other chats
-are dropped and logged. Text before the first section stays with the answered chat. For the
-existing shared follow-up format, put all markers at the end of the reply.
+The configured agent supplies shared `AGENTS.md` rules and the provider/model for fresh sessions.
+Each allowed chat gets its own agent, folder and conversation; saved agent IDs survive reloads.
+Send news and first-mate relays to **Telegram desk: Max direct** (8678025059). Other sessions are
+named **Telegram desk: chat <chat id>**. Replies go only to the session's chat; markers naming
+other chats are dropped and logged. Hannah's group handles TV/film/Plex requests; Max's food,
+handyman threads and news belong to the direct session. Topic permissions are instructions.
 
-- Only chats in **Allowed chat ids** get a follow-up. A line naming any other chat is ignored, and
-  the log names the chat id.
-- A chat that the turn answers anyway gets the reply once.
-- Text and `[[send: ...]]` files follow the same rules as any reply.
-- A marker or send line inside a code block is left in the text as written.
+Before updating, remove the old shared-session routing paragraph from the desk's `AGENTS.md`.
+After updating, retarget relay senders to **Telegram desk: Max direct**. The old configured
+agent becomes a rules template; its replies are no longer forwarded.
 
 ## Chat history
 
