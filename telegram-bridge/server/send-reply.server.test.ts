@@ -25,6 +25,16 @@ const send = (body: string, files: Array<{ path: string; kind: "photo" | "docume
 const summary = () => bot.calls.map(({ method, body }) => [method, body.reply_parameters ?? null]);
 
 describe("sending a reply", () => {
+  it("records each successful chunk and file with its Telegram message id", async () => {
+    bot.reply("sendMessage", { json: { ok: true, result: { message_id: 71 } } }, { json: { ok: true, result: { message_id: 72 } } });
+    bot.reply("sendDocument", { json: { ok: true, result: { message_id: 73 } } });
+    const recorded: Array<[number, string]> = [];
+    await sendReply(createTelegramApi({ token: TOKEN, baseUrl: bot.url }), { chatId: CHAT }, { body: "a".repeat(5000), files: [{ path: file("a.pdf"), kind: "document" }] }, (id, text) => { recorded.push([id, text]); });
+    expect(recorded.map(([id]) => id)).toEqual([71, 72, 73]);
+    expect(recorded.slice(0, 2).map(([, text]) => text).join("")).toBe("a".repeat(5000));
+    expect(recorded[2][1]).toContain("a.pdf");
+  });
+
   it("threads the first file to the message when the reply has no text", async () => {
     await send("", [{ path: file("a.pdf"), kind: "document" }, { path: file("b.pdf"), kind: "document" }]);
     expect(summary()).toEqual([

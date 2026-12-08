@@ -96,7 +96,10 @@ The agent can post to a chat from any turn, for example when a background task i
 finished, or another agent has messaged it with news. A line of its final reply that is exactly
 `[[telegram: <chat id>]]` is taken out of the text, and the reply goes to that chat, not as a reply
 to a message. Each Telegram prompt names the chat's id in that line. One reply can name several
-chats.
+chats. Put each marker before its section to send that section only to its named chat.
+A turn answering a Telegram message can only post to that chat; markers naming other chats
+are dropped and logged. Text before the first section stays with the answered chat. For the
+existing shared follow-up format, put all markers at the end of the reply.
 
 - Only chats in **Allowed chat ids** get a follow-up. A line naming any other chat is ignored, and
   the log names the chat id.
@@ -111,7 +114,7 @@ allowed chat: `$PASEO_HOME/plugin-data/telegram-bridge/history/<chat id>.log`, r
 daemon's user only. The agent reads it when it needs context, for example before a follow-up.
 
 - One line per message: the time, who wrote it and in which chat, the text, and the names of any
-  photo or file.
+  photo or file. Each posted chunk or file includes its Telegram `message_id` for deletion.
 - It holds the messages that reach the agent and the replies and follow-ups the bridge posts. A
   message from someone not allowed, and a reply Telegram refused, are not kept.
 - Only the newest 300 messages per chat are kept. The bot token is replaced by `<bot token>`.

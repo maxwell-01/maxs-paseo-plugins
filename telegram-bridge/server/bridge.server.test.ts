@@ -322,8 +322,8 @@ describe("bridge, chat history", () => {
     await endTurn([userMessage(`telegram-${GROUP}-5`), said(`Yes.\n[[send: ${join(dir, "report.pdf")}]]`)]);
     await endTurn([userMessage("app-1"), said(`Back up again.\n[[telegram: ${MAX}]]`)]);
     await stop();
-    expect(history(GROUP)).toBe("Max in Crew: Is the Hell's Kitchen box up?\nagent: Yes. [attached: report.pdf]\n");
-    expect(history(MAX)).toBe("agent: Back up again.\n");
+    expect(history(GROUP)).toBe("Max in Crew: Is the Hell's Kitchen box up?\nagent: [message_id: 42] Yes.\nagent: [message_id: 42] [attached: report.pdf]\n");
+    expect(history(MAX)).toBe("agent: [message_id: 42] Back up again.\n");
   });
 
   it("records no message from a stranger, and no reply Telegram refused", async () => {
@@ -341,7 +341,7 @@ describe("bridge, chat history", () => {
     const { stop, endTurn, history } = await afterDelivering(`is ${TOKEN} right?`);
     await endTurn([userMessage(`telegram-${GROUP}-5`), said(`Yes, ${TOKEN}.`)]);
     await stop();
-    expect(history(GROUP)).toBe("Max in Crew: is <bot token> right?\nagent: Yes, <bot token>.\n");
+    expect(history(GROUP)).toBe("Max in Crew: is <bot token> right?\nagent: [message_id: 42] Yes, <bot token>.\n");
   });
 });
 
@@ -360,6 +360,26 @@ describe("bridge, follow-ups", () => {
     expect(sentMessages()).toEqual([
       { chat_id: GROUP, text: "The download is done." },
       { chat_id: MAX, text: "The download is done." },
+    ]);
+  });
+
+  it("locks a mixed reply to the chat that started its turn", async () => {
+    const { stop, endTurn, history } = await afterDelivering("Elodie's collection please");
+    await endTurn([userMessage(`telegram-${GROUP}-5`), said(`[[telegram: ${GROUP}]]\nDisney Storytime is ready.\n[[telegram: ${MAX}]]\nNews desk digest.`)]);
+    await stop();
+    expect(sentMessages().map((body) => [body.chat_id, body.text])).toEqual([
+      [GROUP, "Disney Storytime is ready."],
+    ]);
+    expect(history(GROUP)).not.toContain("News desk");
+
+  });
+
+  it("keeps unmarked text with the answered chat and excludes forbidden sections", async () => {
+    const { stop, endTurn } = await afterDelivering("status?");
+    await endTurn([userMessage(`telegram-${GROUP}-5`), said(`Group context.\n[[telegram: ${MAX}]]\nPrivate digest.\n[[telegram: ${STRANGER_CHAT}]]\nForbidden secret.`)]);
+    await stop();
+    expect(sentMessages().map((body) => [body.chat_id, body.text])).toEqual([
+      [GROUP, "Group context."],
     ]);
   });
 
