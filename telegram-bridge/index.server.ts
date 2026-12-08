@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
 import type { PluginHookContext, PluginServerContext } from "@getpaseo/plugin/server";
+import { createChatAgents } from "./server/chat-agents.server";
 import { startBridge } from "./server/bridge.server";
 import { bridgeDataDir, paseoHome } from "./server/data-dir.server";
 import { TELEGRAM_API_URL } from "./server/telegram-api.server";
@@ -42,6 +43,14 @@ export default function contribute(server: PluginServerContext) {
   });
   const bridge = startBridge({
     settings,
+    chatAgents: (templateId) => createChatAgents({
+      template: async () => {
+        const template = await (await paseo).agents.ref(templateId).refresh();
+        if (!template) throw new Error(`Telegram desk template ${templateId} not found`);
+        return template.agent;
+      },
+      create: async (options) => (await paseo).agents.create(options),
+    }, bridgeDataDir()),
     paseo,
     dataDir: bridgeDataDir(),
     home: homedir(),
