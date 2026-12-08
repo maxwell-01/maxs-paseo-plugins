@@ -9,7 +9,7 @@ interface BotApiCall {
 
 type Reply = { status?: number; json: unknown };
 
-const defaultReply = (method: string): Reply => ({ json: { ok: true, result: method === "getUpdates" ? [] : true } });
+const defaultReply = (method: string): Reply => ({ json: { ok: true, result: method === "getUpdates" ? [] : { message_id: 42 } } });
 
 function send(response: ServerResponse, { status = 200, json }: Reply) {
   response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(json));

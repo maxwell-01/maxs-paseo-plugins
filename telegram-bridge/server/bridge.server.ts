@@ -1,9 +1,9 @@
 import { once } from "node:events";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import type { PluginHookContext, PluginLifecycleEvents, PluginSettings, PluginSettingsState } from "@getpaseo/plugin/server";
 import type { bridgeSettings } from "../shared/settings.shared";
 import { createIgnoredSenderLog, isAllowed } from "./allow-list.server";
-import { createChatHistory, withAttached } from "./chat-history.server";
+import { createChatHistory } from "./chat-history.server";
 import { createChatTurns } from "./chat-turns.server";
 import { describeError } from "./describe-error.server";
 import { fetchAttachments } from "./attachments.server";
@@ -118,7 +118,7 @@ export function startBridge({ settings, paseo, dataDir, home, paseoHome, apiUrl,
     async function poll() {
       const messenger = await Promise.race([paseo, once(controller.signal, "abort").then(() => null)]);
       if (!messenger) return;
-      await runPoller({ api, offsets, onMessage: (message) => deliver(messenger, message), log: redactedLog, signal: controller.signal });
+      await runPoller({ api, offsets, onMessage: async (message) => { await deliver(messenger, message); }, log: redactedLog, signal: controller.signal });
     }
 
     live = { api, token: botToken, agentId, allowedChatIds: values.allowedChatIds, log: redactedLog };
@@ -147,28 +147,33 @@ export function startBridge({ settings, paseo, dataDir, home, paseoHome, apiUrl,
 
   async function postReply(current: NonNullable<typeof live>, outcome: TurnEnded["outcome"]) {
     const timeline = await readTimeline(current.agentId);
-    const { text, chatIds } = takeFollowUpChats(replyFor(outcome, timeline));
+    const { text, chatIds, sections } = takeFollowUpChats(replyFor(outcome, timeline));
     const targets: Array<{ chatId: number; replyTo?: number }> = pending.takeAnsweredBy(timeline);
     const waiting = pending.size();
     if (targets.length === 0 && waiting > 0) {
       current.log(`telegram-bridge: agent ${current.agentId} ended a turn without answering ${waiting} waiting Telegram message${waiting === 1 ? "" : "s"}`);
     }
+    const answeredChats = new Set(targets.map((target) => target.chatId));
     for (const chatId of chatIds) {
+      if (answeredChats.size > 0 && !answeredChats.has(chatId)) {
+        current.log(`telegram-bridge: dropped route to chat ${chatId}: this turn answers another chat`);
+        continue;
+      }
       if (targets.some((target) => target.chatId === chatId)) continue;
       if (current.allowedChatIds.includes(chatId)) targets.push({ chatId });
       else current.log(`telegram-bridge: did not post a follow-up to chat ${chatId}: it is not in the allowed chat ids`);
     }
     if (targets.length === 0) return;
-    const plan = await planReply(text, sendPolicy);
-    const posted = withAttached(plan.body, plan.files.map((file) => basename(file.path)));
-    await Promise.all(
-      targets.map((target) =>
-        sendReply(current.api, target, plan).then(
-          () => remember(target.chatId, "agent", posted, current),
-          (error: unknown) => current.log(`telegram-bridge: could not post the reply to chat ${target.chatId}: ${describeError(error)}`),
-        ),
-      ),
-    );
+    await Promise.all(targets.map(async (target) => {
+      const body = sections.size > 0
+        ? [answeredChats.has(target.chatId) ? text : "", sections.get(target.chatId) ?? ""].filter(Boolean).join("\n\n")
+        : text;
+      if (!body) return;
+      const plan = await planReply(body, sendPolicy);
+      await sendReply(current.api, target, plan, (messageId, sentText) => {
+        remember(target.chatId, "agent", `[message_id: ${messageId}] ${sentText}`, current);
+      }).catch((error: unknown) => current.log(`telegram-bridge: could not post the reply to chat ${target.chatId}: ${describeError(error)}`));
+    }));
   }
 
   let stopCurrent = stopped;

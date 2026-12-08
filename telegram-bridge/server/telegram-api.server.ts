@@ -13,6 +13,7 @@ const chatSchema = z.object({ id: z.number(), type: z.string(), title: z.string(
 const photoSizeSchema = z.object({ file_id: z.string(), file_size: z.number().optional() });
 const documentSchema = z.object({ file_id: z.string(), file_name: z.string().optional(), mime_type: z.string().optional(), file_size: z.number().optional() });
 const voiceSchema = z.object({ file_id: z.string(), duration: z.number(), file_size: z.number().optional() });
+const sentMessageSchema = z.object({ message_id: z.number().int() });
 const fileSchema = z.object({ file_path: z.string().optional() });
 const messageFields = {
   message_id: z.number(),
@@ -85,16 +86,16 @@ export function createTelegramApi({ token, baseUrl = TELEGRAM_API_URL }: { token
         return update ? [{ updateId: update.update_id, message: messageSchema.safeParse(update.message).data }] : [];
       });
     },
-    async sendMessage(chatId: number, text: string, replyTo?: number): Promise<void> {
+    async sendMessage(chatId: number, text: string, replyTo?: number): Promise<number> {
       const reply = replyTo === undefined ? {} : { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } };
-      await call("sendMessage", { chat_id: chatId, text, ...reply });
+      return sentMessageSchema.parse(await call("sendMessage", { chat_id: chatId, text, ...reply })).message_id;
     },
-    async sendFile(chatId: number, kind: "photo" | "document", path: string, replyTo?: number): Promise<void> {
+    async sendFile(chatId: number, kind: "photo" | "document", path: string, replyTo?: number): Promise<number> {
       const form = new FormData();
       form.set("chat_id", String(chatId));
       form.set(kind, await openAsBlob(path), basename(path));
       if (replyTo !== undefined) form.set("reply_parameters", JSON.stringify({ message_id: replyTo, allow_sending_without_reply: true }));
-      await call(kind === "photo" ? "sendPhoto" : "sendDocument", form, AbortSignal.timeout(FILE_TRANSFER_TIMEOUT_MS));
+      return sentMessageSchema.parse(await call(kind === "photo" ? "sendPhoto" : "sendDocument", form, AbortSignal.timeout(FILE_TRANSFER_TIMEOUT_MS))).message_id;
     },
     async download(fileId: string, signal: AbortSignal): Promise<Buffer> {
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(FILE_TRANSFER_TIMEOUT_MS)]);
