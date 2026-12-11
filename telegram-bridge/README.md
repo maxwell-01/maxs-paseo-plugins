@@ -81,6 +81,9 @@ agent's last tool call. A failed or canceled turn is reported as such.
 - A Paseo-only turn stays private unless the caller explicitly routes it
   (see [Follow-ups](#follow-ups)). A turn that mixes a chat message with an internal prompt stays private.
 - Text is sent as plain text, split into parts of up to 4096 characters, Telegram's limit.
+  Each chat finishes a reply before sending the next one. On Linux with `flock` available,
+  standalone senders can share the per-chat lock at
+  `$PASEO_HOME/plugin-data/telegram-bridge/outbound/<chat id>.lock`.
 - **Sending files:** a line of the reply that is exactly `[[send: /absolute/path]]` is taken out
   of the text and the file is uploaded. `.jpg`, `.jpeg`, `.png` and `.webp` files up to 10 MB go as
   photos; if Telegram refuses one as a photo, it goes as a file. Anything else up to 50 MB goes as

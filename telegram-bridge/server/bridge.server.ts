@@ -14,6 +14,7 @@ import { createOffsetStore } from "./offset-store.server";
 import { replyFor, type Timeline } from "./outbound.server";
 import { createPendingReplies } from "./pending-replies.server";
 import { planReply } from "./send-files.server";
+import { createReplyQueue } from "./reply-queue.server";
 import { sendReply } from "./send-reply.server";
 import { runPoller } from "./poller.server";
 import { createTelegramApi, redactToken, type TelegramApi, type TelegramMessage } from "./telegram-api.server";
@@ -57,6 +58,7 @@ export function startBridge({ chatAgents, settings, paseo, dataDir, home, paseoH
   const filesDir = join(dataDir, "files");
   const sendPolicy = { home, paseoHome, bridgeFilesDir: filesDir };
   const pending = createPendingReplies();
+  const enqueueReply = createReplyQueue(dataDir);
   const history = createChatHistory(join(dataDir, "history"));
   function remember(chatId: number, who: string, text: string, { token, log }: { token: string; log(line: string): void }) {
     try {
@@ -85,15 +87,18 @@ export function startBridge({ chatAgents, settings, paseo, dataDir, home, paseoH
     const controller = new AbortController();
     const voiceToolPaths = voiceTools(values, home);
 
+    const sendNotice = (chatId: number, text: string, replyTo: number) =>
+      enqueueReply(chatId, async () => { await api.sendMessage(chatId, text, replyTo); });
+
     async function deliver(messenger: AgentMessenger, received: TelegramMessage) {
       if (!isAllowed(received, values)) return logIgnored(received);
       if (!hasContentForAgent(received)) {
-        return isUnsupportedContent(received) ? api.sendMessage(received.chat.id, UNSUPPORTED_REPLY, received.message_id) : undefined;
+        return isUnsupportedContent(received) ? sendNotice(received.chat.id, UNSUPPORTED_REPLY, received.message_id) : undefined;
       }
       let message = received;
       if (received.voice) {
         const voiceNote = await voiceNoteText(api, received.voice, transcribe, voiceToolPaths, controller.signal);
-        if (!voiceNote.ok) return api.sendMessage(received.chat.id, `Could not transcribe the voice note: ${voiceNote.reason}`, received.message_id);
+        if (!voiceNote.ok) return sendNotice(received.chat.id, `Could not transcribe the voice note: ${voiceNote.reason}`, received.message_id);
         message = { ...received, text: received.caption === undefined ? voiceNote.text : `${voiceNote.text}\n${received.caption}` };
       }
       const { who, text } = historyEntryFor(message);
@@ -108,8 +113,7 @@ export function startBridge({ chatAgents, settings, paseo, dataDir, home, paseoH
       } catch (error) {
         pending.forget(messageId);
         redactedLog(`telegram-bridge: could not reach agent ${chatAgentId}: ${describeError(error)}`);
-        await api
-          .sendMessage(message.chat.id, `Could not reach the agent: ${describeError(error)}`, message.message_id)
+        await sendNotice(message.chat.id, `Could not reach the agent: ${describeError(error)}`, message.message_id)
           .catch((sendError: unknown) => redactedLog(`telegram-bridge: could not tell chat ${message.chat.id}: ${describeError(sendError)}`));
       }
     }
@@ -137,7 +141,7 @@ export function startBridge({ chatAgents, settings, paseo, dataDir, home, paseoH
     if (!current || !turnId) return;
     const chatId = current.sessions.chatFor(agent.id);
     if (chatId === undefined || !current.allowedChatIds.includes(chatId)) return;
-    await postReply(current, outcome, agent.id, chatId, turnId);
+    await enqueueReply(chatId, () => postReply(current, outcome, agent.id, chatId, turnId));
   }
 
   async function readTimeline(agentId: string, turnId: string): Promise<Timeline> {
