@@ -84,6 +84,9 @@ agent's last tool call. A failed or canceled turn is reported as such.
   Each chat finishes a reply before sending the next one. On Linux with `flock` available,
   standalone senders can share the per-chat lock at
   `$PASEO_HOME/plugin-data/telegram-bridge/outbound/<chat id>.lock`.
+- The bridge blocks control text and configured private operator names in end-user replies.
+  Operator names may appear in the configured private operator chats. Block and digest records go
+  to `outbound/delivery-audit.jsonl` without message text.
 - **Sending files:** a line of the reply that is exactly `[[send: /absolute/path]]` is taken out
   of the text and the file is uploaded. `.jpg`, `.jpeg`, `.png` and `.webp` files up to 10 MB go as
   photos; if Telegram refuses one as a photo, it goes as a file. Anything else up to 50 MB goes as
@@ -101,7 +104,9 @@ Send news and first-mate relays to **Telegram desk: Max direct** (8678025059). O
 named **Telegram desk: chat <chat id>**. Replies go only to the session's chat; markers naming
 other chats are dropped and logged. Start the Paseo prompt with a line
 `[[telegram-delivery: <chat id>]]` to authorize a standalone reply to that chat.
-A marker in the agent's output only selects text for an already authorized delivery. Hannah's group handles TV/film/Plex requests; Max's food,
+A marker in the agent's output only selects text for an already authorized delivery.
+For a daily digest, put `[[telegram-digest: YYYY-MM-DD]]` on the next input line.
+The bridge records Telegram message IDs and blocks repeated digests for that chat and date. Hannah's group handles TV/film/Plex requests; Max's food,
 handyman threads and news belong to the direct session. Topic permissions are instructions.
 
 Before updating, remove the old shared-session routing paragraph from the desk's `AGENTS.md`.
