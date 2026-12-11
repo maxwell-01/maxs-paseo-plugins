@@ -12,7 +12,7 @@ import { makeTempDir } from "./temp-dir.test-support";
 const TOKEN = "123:bridge-token";
 const MAX = 111;
 const GROUP = -100200;
-const configured: BridgeSettings = bridgeSettings.schema.parse({ botToken: TOKEN, agentId: "agent-1", allowedUserIds: [MAX], allowedChatIds: [GROUP, MAX] });
+const configured: BridgeSettings = bridgeSettings.schema.parse({ botToken: TOKEN, agentId: "agent-1", allowedUserIds: [MAX], allowedChatIds: [GROUP, MAX], operatorChatIds: [MAX], privateOperatorNames: ["Max"] });
 const groupChat = { id: GROUP, type: "supergroup", title: "Crew" };
 const directChat = { id: MAX, type: "private" };
 const update = (updateId: number, fields: Record<string, unknown>, from = MAX, chat: object = groupChat) => ({
@@ -171,7 +171,7 @@ describe("bridge, inbound", () => {
     const { stop, logs } = start(undefined, Promise.resolve(fakeAgents({ fail: true }).messenger));
     await until(() => sentMessages().length === 1);
     await stop();
-    expect(sentMessages()[0].text).toBe("Could not reach the agent: Agent agent-1 not found");
+    expect(sentMessages()[0].text).toBe("I couldn’t process that message. Please try again.");
     expect(logs).toEqual(["telegram-bridge: could not reach agent agent-1: Agent agent-1 not found"]);
   });
 
@@ -259,6 +259,31 @@ describe("bridge, replies", () => {
     expect(sentMessages()).toEqual([{ chat_id: MAX, text: "Morning digest." }]);
   });
 
+  it("blocks private phrases even in a reply to a real Telegram message", async () => {
+    const { stop, endTurn, logs, dataDir } = await afterDelivering("status?");
+    await endTurn([userMessage(`telegram-${GROUP}-5`), said("Max says the film is ready.")]);
+    await stop();
+    expect(sentMessages()).toEqual([]);
+    expect(logs.join(" ")).toContain("operator-name");
+    const audit = readFileSync(join(dataDir, "outbound", "delivery-audit.jsonl"), "utf8");
+    expect(audit).toContain("privacy-blocked");
+    expect(audit).not.toContain("the film");
+  });
+
+  it("records digest parts in order and refuses a second digest on the same date", async () => {
+    const { stop, endTurn, dataDir } = start();
+    await until(() => bot.calls.length > 0);
+    const input = userMessage("digest", `[[telegram-delivery: ${MAX}]]\n[[telegram-digest: 2026-12-12]]\nRelay the digest.`);
+    bot.reply("sendMessage", { json: { ok: true, result: { message_id: 91 } } }, { json: { ok: true, result: { message_id: 92 } } });
+    await endTurn([input, said("x".repeat(4500))], completed, "direct-agent");
+    await endTurn([input, said("Second copy.")], completed, "direct-agent");
+    await stop();
+    expect(sentMessages()).toHaveLength(2);
+    const records = readFileSync(join(dataDir, "outbound", "delivery-audit.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    expect(records.map((row) => row.event)).toEqual(["digest-start", "digest-part", "digest-part", "digest-finish", "digest-duplicate"]);
+    expect(records.filter((row) => row.part).map((row) => row.messageId)).toEqual([91, 92]);
+  });
+
   it("keeps a control prompt private and ignores another agent", async () => {
     const { stop, endTurn } = await afterDelivering("status?");
     await endTurn([opsPrompt, said(`safe point.\n[[telegram: ${GROUP}]]`)]);
@@ -281,7 +306,7 @@ describe("bridge, replies", () => {
     const { stop, endTurn } = await afterDelivering("status?");
     await endTurn([userMessage(`telegram-${GROUP}-5`)], { kind: "failed", error: { message: "rate limited" } });
     await stop();
-    expect(sentMessages().map((body) => body.text)).toEqual(["The agent's turn failed: rate limited"]);
+    expect(sentMessages().map((body) => body.text)).toEqual(["I couldn’t complete that request. Please try again."]);
   });
 
   it("answers each chat in its own turn when a second chat writes while the agent answers the first", async () => {
@@ -489,7 +514,7 @@ describe("bridge, voice notes", () => {
     await stop();
     expect(agents.sent).toEqual([]);
     expect(sentMessages()).toEqual([
-      { chat_id: GROUP, text: "Could not transcribe the voice note: whisper-cli failed: error: failed to load model", reply_parameters: { message_id: 5, allow_sending_without_reply: true } },
+      { chat_id: GROUP, text: "I couldn’t read that voice note. Please send it as text.", reply_parameters: { message_id: 5, allow_sending_without_reply: true } },
     ]);
   });
 
@@ -498,7 +523,7 @@ describe("bridge, voice notes", () => {
     const { stop } = start();
     await until(() => sentMessages().length === 1);
     await stop();
-    expect(sentMessages()[0].text).toBe("Could not transcribe the voice note: The voice note is over Telegram's 20 MB bot download limit, so it was not fetched.");
+    expect(sentMessages()[0].text).toBe("I couldn’t read that voice note. Please send it as text.");
     expect(bot.calls.some((call) => call.method === "getFile")).toBe(false);
   });
 });

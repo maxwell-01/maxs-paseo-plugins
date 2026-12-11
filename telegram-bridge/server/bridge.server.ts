@@ -5,6 +5,7 @@ import type { bridgeSettings } from "../shared/settings.shared";
 import { createIgnoredSenderLog, isAllowed } from "./allow-list.server";
 import { createChatHistory } from "./chat-history.server";
 import type { ChatAgents } from "./chat-agents.server";
+import { createDeliveryAudit, privateTextReason } from "./delivery-audit.server";
 import { describeError } from "./describe-error.server";
 import { fetchAttachments } from "./attachments.server";
 import { takeFollowUpChats } from "./follow-ups.server";
@@ -59,6 +60,7 @@ export function startBridge({ chatAgents, settings, paseo, dataDir, home, paseoH
   const sendPolicy = { home, paseoHome, bridgeFilesDir: filesDir };
   const pending = createPendingReplies();
   const enqueueReply = createReplyQueue(dataDir);
+  const audit = createDeliveryAudit(join(dataDir, "outbound", "delivery-audit.jsonl"));
   const history = createChatHistory(join(dataDir, "history"));
   function remember(chatId: number, who: string, text: string, { token, log }: { token: string; log(line: string): void }) {
     try {
@@ -67,7 +69,7 @@ export function startBridge({ chatAgents, settings, paseo, dataDir, home, paseoH
       log(`telegram-bridge: could not write the history of chat ${chatId}: ${describeError(error)}`);
     }
   }
-  let live: { api: TelegramApi; token: string; allowedChatIds: number[]; sessions: ChatAgents; log(line: string): void } | null = null;
+  let live: { api: TelegramApi; token: string; allowedChatIds: number[]; operatorChatIds: number[]; privateOperatorNames: string[]; sessions: ChatAgents; log(line: string): void } | null = null;
 
   function run(state: SettingsState): () => Promise<void> {
     if (state.status !== "ready") {
@@ -98,7 +100,10 @@ export function startBridge({ chatAgents, settings, paseo, dataDir, home, paseoH
       let message = received;
       if (received.voice) {
         const voiceNote = await voiceNoteText(api, received.voice, transcribe, voiceToolPaths, controller.signal);
-        if (!voiceNote.ok) return sendNotice(received.chat.id, `Could not transcribe the voice note: ${voiceNote.reason}`, received.message_id);
+        if (!voiceNote.ok) {
+          redactedLog(`telegram-bridge: could not transcribe a voice note: ${voiceNote.reason}`);
+          return sendNotice(received.chat.id, "I couldn’t read that voice note. Please send it as text.", received.message_id);
+        }
         message = { ...received, text: received.caption === undefined ? voiceNote.text : `${voiceNote.text}\n${received.caption}` };
       }
       const { who, text } = historyEntryFor(message);
@@ -113,7 +118,7 @@ export function startBridge({ chatAgents, settings, paseo, dataDir, home, paseoH
       } catch (error) {
         pending.forget(messageId);
         redactedLog(`telegram-bridge: could not reach agent ${chatAgentId}: ${describeError(error)}`);
-        await sendNotice(message.chat.id, `Could not reach the agent: ${describeError(error)}`, message.message_id)
+        await sendNotice(message.chat.id, "I couldn’t process that message. Please try again.", message.message_id)
           .catch((sendError: unknown) => redactedLog(`telegram-bridge: could not tell chat ${message.chat.id}: ${describeError(sendError)}`));
       }
     }
@@ -125,7 +130,7 @@ export function startBridge({ chatAgents, settings, paseo, dataDir, home, paseoH
       await runPoller({ api, offsets, onMessage: async (message) => { await deliver(messenger, message); }, log: redactedLog, signal: controller.signal });
     }
 
-    live = { api, token: botToken, allowedChatIds: values.allowedChatIds, sessions, log: redactedLog };
+    live = { api, token: botToken, allowedChatIds: values.allowedChatIds, operatorChatIds: values.operatorChatIds, privateOperatorNames: values.privateOperatorNames, sessions, log: redactedLog };
     const polling = poll().catch((error: unknown) => redactedLog(`telegram-bridge: polling stopped: ${describeError(error)}`));
     return async () => {
       live = null;
@@ -155,20 +160,36 @@ export function startBridge({ chatAgents, settings, paseo, dataDir, home, paseoH
     const timeline = await readTimeline(agentId, turnId);
     const deliveryHeader = `[[telegram-delivery: ${chatId}]]`;
     const addressedToChat = (text: string) => text.split("\n", 1)[0].trim() === deliveryHeader;
+    const digestDate = (text: string) => addressedToChat(text)
+      ? /^\[\[telegram-digest: (\d{4}-\d{2}-\d{2})\]\]$/.exec(text.split("\n", 2)[1]?.trim() ?? "")?.[1]
+      : undefined;
     const inbound = timeline.flatMap((item) => {
       if (item.type === "user_message") return [{
         telegram: pending.belongsTo(item.messageId, chatId),
         relay: addressedToChat(item.text),
+        digest: digestDate(item.text),
       }];
       if (item.type === "tool_call" && item.agentMessage) return [{
         telegram: false,
         relay: item.agentMessage.event === "message" && addressedToChat(item.agentMessage.text),
+        digest: item.agentMessage.event === "message" ? digestDate(item.agentMessage.text) : undefined,
       }];
       return [];
     });
     const targets: Array<{ chatId: number; replyTo?: number }> = pending.takeAnsweredBy(timeline).filter((target) => target.chatId === chatId);
     if (inbound.length === 0 || inbound.some(({ telegram, relay }) => !telegram && !relay)) return;
-    const { text, chatIds, sections } = takeFollowUpChats(replyFor(outcome, timeline));
+    const digestDates = inbound.flatMap(({ digest }) => digest === undefined ? [] : [digest]);
+    const date = digestDates[0];
+    if (date && (digestDates.length !== 1 || audit.started(chatId, date))) {
+      audit.record("digest-duplicate", chatId, { date });
+      return;
+    }
+    if (date && outcome.kind !== "completed") {
+      audit.record("digest-blocked", chatId, { date, reason: "turn-incomplete" });
+      return;
+    }
+    const answer = outcome.kind === "failed" ? "I couldn’t complete that request. Please try again." : replyFor(outcome, timeline);
+    const { text, chatIds, sections } = takeFollowUpChats(answer);
     for (const routeChatId of chatIds) {
       if (routeChatId !== chatId) current.log(`telegram-bridge: dropped route to chat ${routeChatId}: this turn answers another chat`);
     }
@@ -178,10 +199,24 @@ export function startBridge({ chatAgents, settings, paseo, dataDir, home, paseoH
         ? [text, sections.get(target.chatId) ?? ""].filter(Boolean).join("\n\n")
         : text;
       if (!body) return;
-      const plan = await planReply(body, sendPolicy);
+      const reason = privateTextReason(body, current.operatorChatIds.includes(target.chatId) ? [] : current.privateOperatorNames);
+      if (reason) {
+        audit.record(date ? "digest-blocked" : "privacy-blocked", target.chatId, { date, reason });
+        current.log(`telegram-bridge: blocked outgoing reply to chat ${target.chatId} (${reason})`);
+        return;
+      }
+      const plan = await planReply(redactToken(body, current.token), sendPolicy);
+      if (date) audit.record("digest-start", target.chatId, { date });
+      let part = 0;
       await sendReply(current.api, target, plan, (messageId, sentText) => {
         remember(target.chatId, "agent", `[message_id: ${messageId}] ${sentText}`, current);
-      }).catch((error: unknown) => current.log(`telegram-bridge: could not post the reply to chat ${target.chatId}: ${describeError(error)}`));
+        if (date) audit.record("digest-part", target.chatId, { date, part: ++part, messageId });
+      }).then(() => {
+        if (date) audit.record("digest-finish", target.chatId, { date, parts: part });
+      }).catch((error: unknown) => {
+        if (date) audit.record("digest-blocked", target.chatId, { date, reason: "send-failed" });
+        current.log(`telegram-bridge: could not post the reply to chat ${target.chatId}: ${describeError(error)}`);
+      });
     }));
   }
 

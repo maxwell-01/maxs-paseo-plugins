@@ -10,6 +10,8 @@ interface Fields {
   agentId: string;
   allowedUserIds: string;
   allowedChatIds: string;
+  operatorChatIds: string;
+  privateOperatorNames: string;
   ffmpegPath: string;
   whisperCliPath: string;
   whisperModelPath: string;
@@ -42,6 +44,8 @@ export function BridgeSettingsScreen({ theme, layout }: PluginSurfaceProps) {
     agentId: values.agentId,
     allowedUserIds: values.allowedUserIds.join(", "),
     allowedChatIds: values.allowedChatIds.join(", "),
+    operatorChatIds: values.operatorChatIds.join(", "),
+    privateOperatorNames: values.privateOperatorNames.join(", "),
     ffmpegPath: values.ffmpegPath,
     whisperCliPath: values.whisperCliPath,
     whisperModelPath: values.whisperModelPath,
@@ -51,6 +55,8 @@ export function BridgeSettingsScreen({ theme, layout }: PluginSurfaceProps) {
     setDraft((current) => ({ fields: { ...(current?.fields ?? saved), [key]: text }, revision: current?.revision ?? revision }));
   const userIdsError = idListError(shown.allowedUserIds);
   const chatIdsError = idListError(shown.allowedChatIds);
+  const operatorIdsError = idListError(shown.operatorChatIds)
+    ?? (parseIds(shown.operatorChatIds).some((id) => id <= 0) ? "Use positive, private chat ids." : undefined);
   function save() {
     if (!draft) return;
     const { fields } = draft;
@@ -59,6 +65,8 @@ export function BridgeSettingsScreen({ theme, layout }: PluginSurfaceProps) {
       agentId: fields.agentId.trim(),
       allowedUserIds: parseIds(fields.allowedUserIds),
       allowedChatIds: parseIds(fields.allowedChatIds),
+      operatorChatIds: parseIds(fields.operatorChatIds),
+      privateOperatorNames: fields.privateOperatorNames.split(",").map((name) => name.trim()).filter(Boolean),
       ffmpegPath: fields.ffmpegPath.trim(),
       whisperCliPath: fields.whisperCliPath.trim(),
       whisperModelPath: fields.whisperModelPath.trim(),
@@ -87,13 +95,15 @@ export function BridgeSettingsScreen({ theme, layout }: PluginSurfaceProps) {
             initialValue={shown.allowedChatIds}
             onChangeText={edit("allowedChatIds")}
           />
+          <SettingsInput label="Private operator names" hint="Comma-separated names to keep out of end-user replies." initialValue={shown.privateOperatorNames} onChangeText={edit("privateOperatorNames")} />
+          <SettingsInput label="Operator chat ids" hint="Private chats where the operator can be named." error={operatorIdsError} initialValue={shown.operatorChatIds} onChangeText={edit("operatorChatIds")} />
           <SettingsInput label="ffmpeg path" hint="Converts voice notes for whisper.cpp. ~/ is the daemon user's home." initialValue={shown.ffmpegPath} onChangeText={edit("ffmpegPath")} />
           <SettingsInput label="whisper-cli path" hint="whisper.cpp, which turns voice notes into text on this host." initialValue={shown.whisperCliPath} onChangeText={edit("whisperCliPath")} />
           <SettingsInput label="Whisper model path" hint="A ggml model file for whisper.cpp." initialValue={shown.whisperModelPath} onChangeText={edit("whisperModelPath")} />
           <SettingsAction
             label={settings.saveError ?? "The bridge restarts with the new settings when you save."}
             actionLabel={settings.saving ? "Saving…" : "Save"}
-            disabled={draft === null || settings.saving || userIdsError !== undefined || chatIdsError !== undefined}
+            disabled={draft === null || settings.saving || userIdsError !== undefined || chatIdsError !== undefined || operatorIdsError !== undefined}
             onPress={save}
           />
         </SettingsCard>
