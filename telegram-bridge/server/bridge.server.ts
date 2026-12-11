@@ -23,10 +23,10 @@ import { voiceNoteText } from "./voice-note.server";
 type Settings = PluginSettings<typeof bridgeSettings.schema>;
 type SettingsState = PluginSettingsState<typeof bridgeSettings.schema>;
 type AgentHandle = ReturnType<PluginHookContext["paseo"]["agents"]["ref"]>;
-type TurnEnded = Pick<PluginLifecycleEvents["agent.turn_ended"], "agent" | "outcome">;
+type TurnEnded = Pick<PluginLifecycleEvents["agent.turn_ended"], "agent" | "outcome" | "turnId">;
 
 interface TimelinePage {
-  entries: ReadonlyArray<{ item: Timeline[number] }>;
+  entries: ReadonlyArray<{ item: Timeline[number]; turnId?: string }>;
   error: string | null;
 }
 
@@ -132,33 +132,43 @@ export function startBridge({ chatAgents, settings, paseo, dataDir, home, paseoH
 
   const posting = new Set<Promise<void>>();
 
-  async function postReplies({ agent, outcome }: TurnEnded) {
+  async function postReplies({ agent, outcome, turnId }: TurnEnded) {
     const current = live;
-    if (!current) return;
+    if (!current || !turnId) return;
     const chatId = current.sessions.chatFor(agent.id);
     if (chatId === undefined || !current.allowedChatIds.includes(chatId)) return;
-    await postReply(current, outcome, agent.id, chatId);
+    await postReply(current, outcome, agent.id, chatId, turnId);
   }
 
-  async function readTimeline(agentId: string): Promise<Timeline> {
+  async function readTimeline(agentId: string, turnId: string): Promise<Timeline> {
     const messenger = await paseo;
     const page = await messenger.agents.ref(agentId).timeline.refetch({ direction: "tail", limit: TIMELINE_TAIL });
     if (page.error) throw new Error(`could not read the timeline of agent ${agentId}: ${page.error}`);
-    return page.entries.map((entry) => entry.item);
+    return page.entries.filter((entry) => entry.turnId === turnId).map((entry) => entry.item);
   }
 
-  async function postReply(current: NonNullable<typeof live>, outcome: TurnEnded["outcome"], agentId: string, chatId: number) {
-    const timeline = await readTimeline(agentId);
-    const { text, chatIds, sections } = takeFollowUpChats(replyFor(outcome, timeline));
+  async function postReply(current: NonNullable<typeof live>, outcome: TurnEnded["outcome"], agentId: string, chatId: number, turnId: string) {
+    const timeline = await readTimeline(agentId, turnId);
+    const deliveryHeader = `[[telegram-delivery: ${chatId}]]`;
+    const addressedToChat = (text: string) => text.split("\n", 1)[0].trim() === deliveryHeader;
+    const inbound = timeline.flatMap((item) => {
+      if (item.type === "user_message") return [{
+        telegram: pending.belongsTo(item.messageId, chatId),
+        relay: addressedToChat(item.text),
+      }];
+      if (item.type === "tool_call" && item.agentMessage) return [{
+        telegram: false,
+        relay: item.agentMessage.event === "message" && addressedToChat(item.agentMessage.text),
+      }];
+      return [];
+    });
     const targets: Array<{ chatId: number; replyTo?: number }> = pending.takeAnsweredBy(timeline).filter((target) => target.chatId === chatId);
-    const waiting = pending.size();
-    if (targets.length === 0 && waiting > 0) {
-      current.log(`telegram-bridge: agent ${agentId} ended a turn without answering ${waiting} waiting Telegram message${waiting === 1 ? "" : "s"}`);
-    }
+    if (inbound.length === 0 || inbound.some(({ telegram, relay }) => !telegram && !relay)) return;
+    const { text, chatIds, sections } = takeFollowUpChats(replyFor(outcome, timeline));
     for (const routeChatId of chatIds) {
       if (routeChatId !== chatId) current.log(`telegram-bridge: dropped route to chat ${routeChatId}: this turn answers another chat`);
     }
-    if (targets.length === 0 && (chatIds.length === 0 || chatIds.includes(chatId))) targets.push({ chatId });
+    if (targets.length === 0 && inbound.some(({ relay }) => relay) && (chatIds.length === 0 || chatIds.includes(chatId))) targets.push({ chatId });
     await Promise.all(targets.map(async (target) => {
       const body = sections.size > 0
         ? [text, sections.get(target.chatId) ?? ""].filter(Boolean).join("\n\n")

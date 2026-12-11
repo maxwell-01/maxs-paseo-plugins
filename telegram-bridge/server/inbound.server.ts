@@ -5,7 +5,7 @@ import type { TelegramMessage } from "./telegram-api.server";
 
 export const UNSUPPORTED_REPLY = "Only text, photos, files and voice notes reach the agent.";
 export const replyHint = (chatId: number, historyFile: string) =>
-  `(Your reply goes back to this Telegram chat. To send a file back, put a line [[send: /absolute/path]] in your reply. To message this chat later, from a turn that did not start here, put a line [[telegram: ${chatId}]] in that turn's final reply. This chat's recent messages, yours included, are in ${historyFile}; read it when you need context, and before a follow-up.)`;
+  `(Your reply goes back to this Telegram chat. To send a file back, put a line [[send: /absolute/path]] in your reply. Later replies require a new inbound message or a Paseo prompt explicitly headed [[telegram-delivery: ${chatId}]]. This chat's recent messages, yours included, are in ${historyFile}; read it when you need context, and before a follow-up.)`;
 
 export const hasContentForAgent = (message: TelegramMessage) => message.text !== undefined || message.photo !== undefined || message.document !== undefined || message.voice !== undefined;
 
