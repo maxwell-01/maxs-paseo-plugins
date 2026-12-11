@@ -15,7 +15,9 @@ export function createPendingReplies() {
     forget(paseoMessageId: string) {
       pending.delete(paseoMessageId);
     },
-    size: () => pending.size,
+    belongsTo(messageId: string | undefined, chatId: number) {
+      return messageId !== undefined && pending.get(messageId)?.chatId === chatId;
+    },
     takeAnsweredBy(timeline: Timeline): ReplyTarget[] {
       if (pending.size === 0) return [];
       const newestPerChat = new Map<number, ReplyTarget>();

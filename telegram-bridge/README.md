@@ -78,8 +78,8 @@ reply to that chat, as a reply to your newest message. A turn takes in messages 
 so each chat gets the answers to its own messages. The final reply is the text after the
 agent's last tool call. A failed or canceled turn is reported as such.
 
-- **Turns you start in the Paseo app are not posted to Telegram**, unless the agent asks for it
-  (see [Follow-ups](#follow-ups)).
+- A Paseo-only turn stays private unless the caller explicitly routes it
+  (see [Follow-ups](#follow-ups)). A turn that mixes a chat message with an internal prompt stays private.
 - Text is sent as plain text, split into parts of up to 4096 characters, Telegram's limit.
 - **Sending files:** a line of the reply that is exactly `[[send: /absolute/path]]` is taken out
   of the text and the file is uploaded. `.jpg`, `.jpeg`, `.png` and `.webp` files up to 10 MB go as
@@ -96,7 +96,9 @@ The configured agent supplies shared `AGENTS.md` rules and the provider/model fo
 Each allowed chat gets its own agent, folder and conversation; saved agent IDs survive reloads.
 Send news and first-mate relays to **Telegram desk: Max direct** (8678025059). Other sessions are
 named **Telegram desk: chat <chat id>**. Replies go only to the session's chat; markers naming
-other chats are dropped and logged. Hannah's group handles TV/film/Plex requests; Max's food,
+other chats are dropped and logged. Start the Paseo prompt with a line
+`[[telegram-delivery: <chat id>]]` to authorize a standalone reply to that chat.
+A marker in the agent's output only selects text for an already authorized delivery. Hannah's group handles TV/film/Plex requests; Max's food,
 handyman threads and news belong to the direct session. Topic permissions are instructions.
 
 Before updating, remove the old shared-session routing paragraph from the desk's `AGENTS.md`.

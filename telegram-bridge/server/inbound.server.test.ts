@@ -18,7 +18,7 @@ describe("inbound formatting", () => {
   it("names Telegram, the sender and the group, and says where the reply goes, how to send a file and how to follow up", () => {
     expect(promptFor(message({ text: "Is the deploy done?" }), none, HISTORY)).toBe(`[Telegram, Max, in Home Server AI]: Is the deploy done?\n${replyHint(-100200, HISTORY)}`);
     expect(replyHint(-100200, HISTORY)).toContain("[[send: /absolute/path]]");
-    expect(replyHint(-100200, HISTORY)).toContain("[[telegram: -100200]]");
+    expect(replyHint(-100200, HISTORY)).toContain("[[telegram-delivery: -100200]]");
     expect(replyHint(-100200, HISTORY)).toContain(`recent messages, yours included, are in ${HISTORY}`);
   });
 

@@ -44,7 +44,7 @@ function fakeSettings(saved: BridgeSettings) {
   };
 }
 
-const fakeTimeline = { refetch: async () => ({ entries: agentTimeline.map((item) => ({ item })), error: null }) };
+const fakeTimeline = { refetch: async () => ({ entries: agentTimeline.map((item) => ({ item, turnId: "current" })), error: null }) };
 
 function fakeAgents({ fail = false } = {}) {
   const sent: Array<{ agentId: string; text: string; options: unknown }> = [];
@@ -71,7 +71,12 @@ async function until(condition: () => boolean) {
 
 const agent = (id: string) => ({ id, workspaceId: null, parentAgentId: null, provider: "claude", cwd: "/tmp", title: null });
 const completed = { kind: "completed" as const };
-const userMessage = (messageId: string) => ({ type: "user_message" as const, text: "", messageId });
+const userMessage = (messageId: string, text = "") => ({ type: "user_message" as const, text, messageId });
+const relay = (chatId: number) => userMessage("explicit-delivery", `[[telegram-delivery: ${chatId}]]\nDeliver this update.`);
+const opsPrompt = {
+  type: "tool_call" as const, name: "agent_message", callId: "ops", error: null, detail: { type: "plain_text" as const }, status: "completed" as const,
+  agentMessage: { event: "message" as const, sender: { id: "ops" }, text: "Reply safe point." },
+};
 const said = (text: string) => ({ type: "assistant_message" as const, text });
 type TurnOutcome = Parameters<ReturnType<typeof startBridge>["onTurnEnded"]>[0]["outcome"];
 
@@ -91,7 +96,7 @@ function start(settings = fakeSettings(configured), paseo: Promise<AgentMessenge
   const history = (chatId: number) => readFileSync(join(dataDir, "history", `${chatId}.log`), "utf8").replace(/^\S+ /gm, "");
   function endTurn(timeline: Timeline, outcome: TurnOutcome = completed, agentId = timeline.some((item) => item.type === "user_message" && item.messageId?.startsWith(`telegram-${MAX}-`)) ? "direct-agent" : "agent-1") {
     agentTimeline = timeline;
-    return bridge.onTurnEnded({ agent: agent(agentId), outcome });
+    return bridge.onTurnEnded({ agent: agent(agentId), outcome, turnId: "current" });
   }
   return { ...bridge, endTurn, logs, dataDir, history };
 }
@@ -243,12 +248,12 @@ describe("bridge, replies", () => {
     expect(sentMessages().map((body) => body.text)).toEqual(["quick"]);
   });
 
-  it("routes a relay in a chat session only to that chat and ignores another agent", async () => {
+  it("keeps a control prompt private and ignores another agent", async () => {
     const { stop, endTurn } = await afterDelivering("status?");
-    await endTurn([userMessage("app-1"), said("app answer")]);
+    await endTurn([opsPrompt, said(`safe point.\n[[telegram: ${GROUP}]]`)]);
     await endTurn([userMessage(`telegram-${GROUP}-5`), said("not ours")], completed, "agent-2");
     await stop();
-    expect(sentMessages()).toEqual([{ chat_id: GROUP, text: "app answer" }]);
+    expect(sentMessages()).toEqual([]);
   });
 
   it("splits a long reply, replying to the message only with the first part", async () => {
@@ -279,8 +284,8 @@ describe("bridge, replies", () => {
     expect(agents.sent.map((entry) => entry.agentId)).toEqual(["agent-1", "direct-agent", "direct-agent"]);
     await endTurn([userMessage(`telegram-${GROUP}-5`), said("group answer")]);
     expect(agents.sent[1].text.split("\n")[0]).toBe("[Telegram, Max, in direct chat]: direct question");
-    await endTurn([userMessage(`telegram-${GROUP}-5`), said("group answer"), userMessage(`telegram-${MAX}-6`), said("direct answer")]);
-    await endTurn([userMessage("relay"), said("News digest.")], completed, "direct-agent");
+    await endTurn([userMessage(`telegram-${MAX}-6`), said("direct answer")]);
+    await endTurn([relay(MAX), said("News digest.")], completed, "direct-agent");
     await stop();
     expect(sentMessages().map((body) => [body.chat_id, body.text])).toEqual([
       [GROUP, "group answer"],
@@ -289,12 +294,32 @@ describe("bridge, replies", () => {
     ]);
   });
 
-  it("logs a turn that ends without answering a waiting Telegram message", async () => {
-    const { stop, endTurn, logs } = await afterDelivering("status?");
-    await endTurn([userMessage("app-1"), said("app answer")]);
+  it("blocks a mixed turn even when it includes a pending Telegram message", async () => {
+    const { stop, endTurn } = await afterDelivering("status?");
+    await endTurn([userMessage(`telegram-${GROUP}-5`), opsPrompt, said("internal reply")]);
     await stop();
-    expect(sentMessages()).toEqual([{ chat_id: GROUP, text: "app answer" }]);
-    expect(logs).toEqual(["telegram-bridge: agent agent-1 ended a turn without answering 1 waiting Telegram message"]);
+    expect(sentMessages()).toEqual([]);
+  });
+
+  it("does not use older turn entries as authorization", async () => {
+    const messenger = fakeAgents().messenger;
+    const originalRef = messenger.agents.ref;
+    messenger.agents.ref = (id) => ({
+      ...originalRef(id),
+      timeline: { refetch: async () => ({
+        entries: [
+          { item: relay(GROUP), turnId: "old" },
+          { item: opsPrompt, turnId: "current" },
+          { item: said("internal reply"), turnId: "current" },
+        ],
+        error: null,
+      }) },
+    });
+    const { stop, endTurn } = start(undefined, Promise.resolve(messenger));
+    await until(() => bot.calls.length > 0);
+    await endTurn([]);
+    await stop();
+    expect(sentMessages()).toEqual([]);
   });
 
   it("logs a timeline Paseo could not return, without throwing out of the hook", async () => {
@@ -303,7 +328,7 @@ describe("bridge, replies", () => {
     };
     const { stop, onTurnEnded, logs } = start(undefined, Promise.resolve(failing));
     await until(() => bot.calls.length > 0);
-    await onTurnEnded({ agent: agent("agent-1"), outcome: completed });
+    await onTurnEnded({ agent: agent("agent-1"), outcome: completed, turnId: "current" });
     await stop();
     expect(logs).toEqual(["telegram-bridge: could not post a reply: could not read the timeline of agent agent-1: agent not loaded"]);
   });
@@ -323,7 +348,7 @@ describe("bridge, chat history", () => {
     writeFileSync(join(dir, "report.pdf"), "pdf");
     const { stop, endTurn, history } = await afterDelivering("Is the Hell's Kitchen box up?");
     await endTurn([userMessage(`telegram-${GROUP}-5`), said(`Yes.\n[[send: ${join(dir, "report.pdf")}]]`)]);
-    await endTurn([userMessage("app-1"), said(`Back up again.\n[[telegram: ${MAX}]]`)], completed, "direct-agent");
+    await endTurn([relay(MAX), said(`Back up again.\n[[telegram: ${MAX}]]`)], completed, "direct-agent");
     await stop();
     expect(history(GROUP)).toBe("Max in Crew: Is the Hell's Kitchen box up?\nagent: [message_id: 42] Yes.\nagent: [message_id: 42] [attached: report.pdf]\n");
     expect(history(MAX)).toBe("agent: [message_id: 42] Back up again.\n");
@@ -358,7 +383,7 @@ describe("bridge, follow-ups", () => {
 
   it("posts a later turn only to its session chat and drops other markers", async () => {
     const { stop, endTurn } = await started();
-    await endTurn([userMessage("app-1"), said(`The download is done.\n[[telegram: ${GROUP}]]\n[[telegram: ${MAX}]]`)]);
+    await endTurn([relay(GROUP), said(`The download is done.\n[[telegram: ${GROUP}]]\n[[telegram: ${MAX}]]`)]);
     await stop();
     expect(sentMessages()).toEqual([
       { chat_id: GROUP, text: "The download is done." },
@@ -387,7 +412,7 @@ describe("bridge, follow-ups", () => {
 
   it("refuses a chat that is not allowed, and logs it", async () => {
     const { stop, endTurn, logs } = await started();
-    await endTurn([userMessage("app-1"), said(`secret\n[[telegram: ${STRANGER_CHAT}]]`)]);
+    await endTurn([relay(GROUP), said(`secret\n[[telegram: ${STRANGER_CHAT}]]`)]);
     await stop();
     expect(sentMessages()).toEqual([]);
     expect(logs).toEqual([`telegram-bridge: dropped route to chat ${STRANGER_CHAT}: this turn answers another chat`]);
@@ -405,7 +430,7 @@ describe("bridge, follow-ups", () => {
     writeFileSync(join(dir, "report.pdf"), "pdf");
     writeFileSync(join(dir, ".env"), "TOKEN=x");
     const { stop, endTurn } = await started();
-    await endTurn([userMessage("app-1"), said(`[[send: ${join(dir, "report.pdf")}]]\n[[send: ${join(dir, ".env")}]]\n[[telegram: ${MAX}]]`)], completed, "direct-agent");
+    await endTurn([relay(MAX), said(`[[send: ${join(dir, "report.pdf")}]]\n[[send: ${join(dir, ".env")}]]\n[[telegram: ${MAX}]]`)], completed, "direct-agent");
     await stop();
     expect(bot.calls.filter((call) => call.method !== "getUpdates")).toEqual([
       { method: "sendMessage", body: { chat_id: MAX, text: `Could not send ${join(dir, ".env")}: it is a hidden file.` } },
@@ -415,7 +440,7 @@ describe("bridge, follow-ups", () => {
 
   it("leaves a marker inside a code block alone", async () => {
     const { stop, endTurn } = await started();
-    await endTurn([userMessage("app-1"), said(`\`\`\`\n[[telegram: ${MAX}]]\n\`\`\``)]);
+    await endTurn([relay(GROUP), said(`\`\`\`\n[[telegram: ${MAX}]]\n\`\`\``)]);
     await stop();
     expect(sentMessages()).toEqual([{ chat_id: GROUP, text: `\`\`\`\n[[telegram: ${MAX}]]\n\`\`\`` }]);
   });
