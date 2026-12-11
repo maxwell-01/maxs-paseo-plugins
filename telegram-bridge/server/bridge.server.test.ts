@@ -248,6 +248,17 @@ describe("bridge, replies", () => {
     expect(sentMessages().map((body) => body.text)).toEqual(["quick"]);
   });
 
+  it("delivers an explicitly addressed digest from another agent", async () => {
+    const { stop, endTurn } = start();
+    await until(() => bot.calls.length > 0);
+    const digest = { ...opsPrompt, agentMessage: {
+      ...opsPrompt.agentMessage, text: `[[telegram-delivery: ${MAX}]]\nRelay this digest.`,
+    } };
+    await endTurn([digest, said("Morning digest.")], completed, "direct-agent");
+    await stop();
+    expect(sentMessages()).toEqual([{ chat_id: MAX, text: "Morning digest." }]);
+  });
+
   it("keeps a control prompt private and ignores another agent", async () => {
     const { stop, endTurn } = await afterDelivering("status?");
     await endTurn([opsPrompt, said(`safe point.\n[[telegram: ${GROUP}]]`)]);
