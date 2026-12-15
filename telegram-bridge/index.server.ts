@@ -43,14 +43,14 @@ export default function contribute(server: PluginServerContext) {
   });
   const bridge = startBridge({
     settings,
-    chatAgents: (templateId) => createChatAgents({
+    chatAgents: (templateId, deskModeId) => createChatAgents({
       template: async () => {
         const template = await (await paseo).agents.ref(templateId).refresh();
         if (!template) throw new Error(`Telegram desk template ${templateId} not found`);
         return template.agent;
       },
       create: async (options) => (await paseo).agents.create(options),
-    }, bridgeDataDir()),
+    }, bridgeDataDir(), deskModeId),
     paseo,
     dataDir: bridgeDataDir(),
     home: homedir(),

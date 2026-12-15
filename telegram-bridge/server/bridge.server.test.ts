@@ -119,6 +119,16 @@ describe("bridge, inbound", () => {
     ]);
   });
 
+  it("applies the configured mode to an existing desk before sending an inbound message", async () => {
+    const agents = fakeAgents();
+    bot.reply("getUpdates", { json: { ok: true, result: [update(5, { text: "status?" })] } });
+    const settings = fakeSettings({ ...configured, deskModeId: "bypassPermissions" });
+    const { stop } = start(settings, Promise.resolve(agents.messenger));
+    await until(() => agents.sent.length === 1);
+    await stop();
+    expect(agents.sent[0].options).toMatchObject({ sessionMode: "bypassPermissions" });
+  });
+
   it("quotes the message an allowed message replies to, right after its text", async () => {
     const agents = fakeAgents();
     const repliedTo = { message_id: 4, chat: groupChat, from: { id: 999, first_name: "Bot" }, date: Date.UTC(2026, 9, 31, 9, 5) / 1000, text: "Deploy finished." };

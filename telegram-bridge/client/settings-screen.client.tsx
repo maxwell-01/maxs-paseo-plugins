@@ -8,6 +8,7 @@ import { isIdList, parseIds } from "./ids.client";
 interface Fields {
   botToken: string;
   agentId: string;
+  deskModeId: string;
   allowedUserIds: string;
   allowedChatIds: string;
   operatorChatIds: string;
@@ -42,6 +43,7 @@ export function BridgeSettingsScreen({ theme, layout }: PluginSurfaceProps) {
   const saved: Fields = {
     botToken: values.botToken,
     agentId: values.agentId,
+    deskModeId: values.deskModeId,
     allowedUserIds: values.allowedUserIds.join(", "),
     allowedChatIds: values.allowedChatIds.join(", "),
     operatorChatIds: values.operatorChatIds.join(", "),
@@ -63,6 +65,7 @@ export function BridgeSettingsScreen({ theme, layout }: PluginSurfaceProps) {
     const next = {
       botToken: fields.botToken.trim(),
       agentId: fields.agentId.trim(),
+      deskModeId: fields.deskModeId.trim(),
       allowedUserIds: parseIds(fields.allowedUserIds),
       allowedChatIds: parseIds(fields.allowedChatIds),
       operatorChatIds: parseIds(fields.operatorChatIds),
@@ -81,6 +84,7 @@ export function BridgeSettingsScreen({ theme, layout }: PluginSurfaceProps) {
         <SettingsCard key={draft?.revision ?? revision}>
           <SettingsInput label="Bot token" hint="From @BotFather. Stored in this host's plugin settings." secureTextEntry initialValue={shown.botToken} onChangeText={edit("botToken")} />
           <SettingsInput label="Agent id" hint="The Paseo agent that Telegram messages go to." initialValue={shown.agentId} onChangeText={edit("agentId")} />
+          <SettingsInput label="Desk permission mode" hint="Optional provider mode ID for trusted chat desks. Leave blank to use the provider default." initialValue={shown.deskModeId} onChangeText={edit("deskModeId")} />
           <SettingsInput
             label="Allowed user ids"
             hint="Comma-separated. The plugin log shows the ids of anyone it ignored."

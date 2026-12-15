@@ -28,3 +28,15 @@ it("creates fresh named desks once per chat and restores them after reload", asy
   expect(reloaded.chatFor("desk-2")).toBe(-5178615915);
   expect(created).toHaveLength(2);
 });
+
+it("creates a desk with the host's configured permission mode", async () => {
+  const dir = makeTempDir("tg-desk-mode-");
+  const desks = createChatAgents({
+    template: async () => ({ cwd: dir, provider: "claude", model: null }),
+    create: async ({ config }) => {
+      expect(config.modeId).toBe("bypassPermissions");
+      return { id: "desk" };
+    },
+  }, dir, "bypassPermissions");
+  expect(await desks.agentFor(42)).toBe("desk");
+});

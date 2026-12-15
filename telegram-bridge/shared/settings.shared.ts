@@ -8,6 +8,7 @@ export const bridgeSettings = defineSettings({
   schema: z.object({
     botToken: z.string().default(""),
     agentId: z.string().default(""),
+    deskModeId: z.string().trim().default(""),
     allowedUserIds: z.array(z.number().int()).default([]),
     allowedChatIds: z.array(z.number().int()).default([]),
     privateOperatorNames: z.array(z.string().trim().min(1)).default([]),
