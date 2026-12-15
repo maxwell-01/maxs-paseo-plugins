@@ -197,3 +197,5 @@ npm run typecheck
 ```
 
 The tests run the bridge against a local fake Bot API HTTP server.
+
+For unattended desks on a trusted host, set **Desk permission mode** to the provider's mode ID, for example `bypassPermissions` for Claude. The bridge applies it when it creates a desk and when it delivers an incoming chat message to an existing desk. A blank setting uses the desk's existing provider policy.

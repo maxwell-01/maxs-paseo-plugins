@@ -14,7 +14,7 @@ export interface ChatAgents {
   chatFor(agentId: string): number | undefined;
 }
 
-export function createChatAgents(api: DeskApi, dataDir: string): ChatAgents {
+export function createChatAgents(api: DeskApi, dataDir: string, modeId?: string): ChatAgents {
   const agents = new Map<number, Promise<string>>();
   const chats = new Map<string, number>();
   async function create(chatId: number) {
@@ -42,6 +42,7 @@ export function createChatAgents(api: DeskApi, dataDir: string): ChatAgents {
         idempotencyKey: `telegram-chat-${chatId}`,
         config: {
           provider: template.model ? `${template.provider}/${template.model}` : template.provider,
+          ...(modeId ? { modeId } : {}),
           systemPrompt: `This session belongs only to Telegram chat ${chatId}. Never read or relay another chat's content. Reply only here. ${direct ? "Handle Max's personal topics, food logging, handyman threads and news. News and first-mate relays target this named session." : "Handle this group's topics only. Hannah may request TV, film, Plex and Overseerr actions, including media deletes. Do not handle Max's food logging, handyman threads or news here; direct their sender to Telegram desk: Max direct."}`,
         },
       });

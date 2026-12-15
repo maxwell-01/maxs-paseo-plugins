@@ -39,7 +39,7 @@ export interface AgentMessenger {
 }
 
 interface BridgeOptions {
-  chatAgents(templateId: string): ChatAgents;
+  chatAgents(templateId: string, deskModeId?: string): ChatAgents;
   settings: Settings;
   paseo: Promise<AgentMessenger>;
   dataDir: string;
@@ -82,7 +82,8 @@ export function startBridge({ chatAgents, settings, paseo, dataDir, home, paseoH
       log("telegram-bridge: set a bot token and an agent id to turn the bridge on");
       return stopped;
     }
-    const sessions = chatAgents(agentId);
+    const deskModeId = values.deskModeId || undefined;
+    const sessions = chatAgents(agentId, deskModeId);
     const api = createTelegramApi({ token: botToken, baseUrl: apiUrl });
     const redactedLog = (line: string) => log(redactToken(line, botToken));
     const logIgnored = createIgnoredSenderLog(redactedLog);
@@ -114,7 +115,7 @@ export function startBridge({ chatAgents, settings, paseo, dataDir, home, paseoH
       const chatAgentId = await sessions.agentFor(message.chat.id);
       pending.add(messageId, { chatId: message.chat.id, replyTo: message.message_id });
       try {
-        await messenger.agents.ref(chatAgentId).send(prompt, { messageId, activeTurnBehavior: "steer", images: attachments.images });
+        await messenger.agents.ref(chatAgentId).send(prompt, { messageId, activeTurnBehavior: "steer", images: attachments.images, ...(deskModeId ? { sessionMode: deskModeId } : {}) });
       } catch (error) {
         pending.forget(messageId);
         redactedLog(`telegram-bridge: could not reach agent ${chatAgentId}: ${describeError(error)}`);
