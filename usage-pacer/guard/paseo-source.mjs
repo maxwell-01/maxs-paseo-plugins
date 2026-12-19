@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
 import { realpathSync } from 'node:fs';
+import { connect } from 'node:net';
 
 const [cli, home] = process.argv.slice(2);
 const require = createRequire(realpathSync(cli));
@@ -8,15 +9,15 @@ const { createPaseoClient } = await import(require.resolve('@getpaseo/client'));
 const { WebSocket } = require('ws');
 const instance = await control.readDaemonInstance(home);
 if (!instance?.listen) throw new Error('Local daemon endpoint unavailable');
-const listen = instance.listen.replace(/^0\.0\.0\.0:/, '127.0.0.1:');
+const listen = (instance.ownerEndpoint ?? instance.listen).replace(/^0\.0\.0\.0:/, '127.0.0.1:');
 const socketPath = listen.startsWith('/') ? listen : undefined;
 const client = createPaseoClient({
-  url: socketPath ? `ws+unix://${socketPath}:/ws` : `ws://${listen}/ws`,
-  localCredential: () => control.readLocalCredentialForTarget(home, listen),
+  url: socketPath ? 'ws://localhost/ws' : `ws://${listen}/ws`,
+  localCredential: () => control.readLocalCredentialForTarget?.(home, listen),
   connectTimeoutMs: 10000,
   reconnect: { enabled: false },
   webSocketFactory: (url, options) => new WebSocket(url, options?.protocols, {
-    headers: options?.headers, ...(socketPath ? { socketPath } : {}),
+    headers: options?.headers, ...(socketPath ? { createConnection: () => connect(socketPath) } : {}),
   }),
 });
 const timer = setTimeout(() => process.exit(1), 30000);
