@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 from test_support import FIRSTMATE_CONFIG
 
-from pace_alert import pace_alerts, weekly_burn_per_hour
+from pace_alert import pace_alerts, weekly_forecast
 
 HERE = Path(__file__).parent
 HOUR = 3600
@@ -24,48 +24,50 @@ def reading(ts, pct, reset):
     return {'ts': ts, 'windows': {'weekly': {'id': 'weekly', 'usedPct': pct, 'resetsAt': reset}}}
 
 
-class WeeklyBurnTests(unittest.TestCase):
-    def test_burn_is_the_rise_per_hour_over_the_last_three_hours_of_this_period(self):
-        reset = 1_000_000
-        history = [reading(reset - 70 * HOUR, 10, reset - 1), reading(reset - 65 * HOUR, 23, reset),
-                   reading(reset - 63 * HOUR, 39, reset), reading(reset - 61 * HOUR, 47, reset)]
-        self.assertEqual(weekly_burn_per_hour(history, 'weekly', reset, now=reset - 61 * HOUR), 4.0)
-
-    def test_burn_is_unknown_under_twenty_minutes_of_readings(self):
-        reset = 1_000_000
-        history = [reading(reset - 600, 40, reset), reading(reset - 60, 41, reset)]
-        self.assertIsNone(weekly_burn_per_hour(history, 'weekly', reset, now=reset - 60))
-
-
 class PaceAlertTests(unittest.TestCase):
     reset = 2_000_000
     now = reset - 61 * HOUR
 
-    def alerts(self, forecast, used, seen):
-        history = [reading(self.now - 2 * HOUR, used - 16, self.reset), reading(self.now, used, self.reset)]
-        gate = {'claude': {'projections': {'weekly': forecast}, 'history': history}}
+    def alerts(self, used, seen):
+        gate = {'claude': {'history': [reading(self.now, used, self.reset)]}}
         return pace_alerts(gate, seen, self.now)
 
-    def test_a_weekly_forecast_crossing_85_prints_forecast_used_burn_and_hours_to_reset(self):
-        lines, seen = self.alerts(97.8, 50, {})
-        self.assertEqual(lines, ['claude weekly: forecast 97.8% at reset (past 95%), used 50%, '
-                                 'burning 8.0%/h, 61.0 h to reset'])
-        self.assertEqual(seen, {'claude/weekly': {'step': 95, 'resetsAt': self.reset}})
+    def test_alert_reports_the_same_calendar_burn_used_for_the_forecast(self):
+        lines, seen = self.alerts(62, {})
+        self.assertEqual(lines, ['claude weekly: forecast 97.3% at reset (past 95%), used 62%, '
+                                 'weekly average 0.58%/h, 61.0 h to reset'])
+        self.assertEqual(seen, {'claude/weekly': {'step': 95, 'resetsAt': self.reset,
+                                                'basis': 'calendar-week'}})
 
-    def test_the_same_step_does_not_print_again_but_a_further_step_does(self):
-        _, seen = self.alerts(86, 40, {})
-        self.assertEqual(self.alerts(88, 42, seen)[0], [])
-        lines, seen = self.alerts(91, 44, seen)
-        self.assertIn('past 90%', lines[0])
+    def test_same_step_is_silent_and_a_further_step_alerts(self):
+        _, seen = self.alerts(55, {})
+        self.assertEqual(self.alerts(56, seen)[0], [])
+        self.assertIn('past 90%', self.alerts(58, seen)[0][0])
 
-    def test_a_forecast_under_85_prints_nothing(self):
-        self.assertEqual(self.alerts(84.9, 40, {}), ([], {}))
+    def test_forecast_under_85_is_silent(self):
+        self.assertEqual(self.alerts(54, {}), ([], {}))
 
-    def test_a_new_weekly_period_alerts_again(self):
-        _, seen = self.alerts(96, 50, {})
+    def test_new_week_alerts_again(self):
+        _, seen = self.alerts(62, {})
         seen['claude/weekly']['resetsAt'] = self.reset - 7 * 24 * HOUR
-        self.assertEqual(len(self.alerts(86, 40, seen)[0]), 1)
+        self.assertEqual(len(self.alerts(55, seen)[0]), 1)
 
+    def test_old_working_week_alert_does_not_suppress_a_calendar_alert(self):
+        seen = {'claude/weekly': {'step': 95, 'resetsAt': self.reset}}
+        self.assertIn('past 85%', self.alerts(55, seen)[0][0])
+
+    def test_monday_codex_alert_ignores_working_week_projection(self):
+        now, reset = 1797833610.745, 1798321756
+        latest = reading(now, 6, reset)
+        gate = {'codex': {'projections': {'weekly': 115.7},
+                          'history': [reading(now - HOUR, 6, reset), latest]}}
+        self.assertEqual(weekly_forecast(latest['windows']['weekly'], now, now)[0], 31.1)
+        self.assertEqual(pace_alerts(gate, {}, now), ([], {}))
+
+    def test_stale_and_early_readings_do_not_alert(self):
+        self.assertIsNone(weekly_forecast({'usedPct': 95, 'resetsAt': self.reset}, self.now, self.now + 301))
+        self.assertIsNone(weekly_forecast({'usedPct': 5, 'resetsAt': self.reset},
+                                          self.reset - 167 * HOUR, self.reset - 167 * HOUR))
 
 
 class GuardHome:
