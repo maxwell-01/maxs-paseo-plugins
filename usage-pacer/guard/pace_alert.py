@@ -1,16 +1,18 @@
+from policy import MAX_AGE, MIN_FORECAST_FRACTION, WEEK_SECONDS
+
 ALERT_STEPS = (85, 90, 95)
-BURN_LOOKBACK_SECONDS = 3 * 3600
-MIN_BURN_SPAN_SECONDS = 20 * 60
+FORECAST_BASIS = 'calendar-week'
 
 
-def weekly_burn_per_hour(history, key, reset, now):
-    period = [(rec['ts'], rec['windows'][key]['usedPct']) for rec in history
-              if key in rec['windows'] and abs(rec['windows'][key]['resetsAt'] - reset) < 2
-              and now - rec['ts'] <= BURN_LOOKBACK_SECONDS]
-    if len(period) < 2 or period[-1][0] - period[0][0] < MIN_BURN_SPAN_SECONDS:
+def weekly_forecast(window, stamp, now):
+    reset = window['resetsAt']
+    elapsed = stamp - (reset - WEEK_SECONDS)
+    if not 0 <= now - stamp <= MAX_AGE or now >= reset:
         return None
-    (first_ts, first_pct), (last_ts, last_pct) = period[0], period[-1]
-    return round((last_pct - first_pct) / ((last_ts - first_ts) / 3600), 1)
+    if elapsed < WEEK_SECONDS * MIN_FORECAST_FRACTION:
+        return None
+    burn_per_hour = window['usedPct'] / (elapsed / 3600)
+    return round(burn_per_hour * (WEEK_SECONDS / 3600), 1), burn_per_hour
 
 
 def step_reached(forecast):
@@ -23,19 +25,24 @@ def pace_alerts(providers, seen, now):
         history = decision.get('history') or []
         if not history:
             continue
-        for window_key, forecast in sorted(decision.get('projections', {}).items()):
-            window = history[-1]['windows'].get(window_key)
-            step = step_reached(forecast) if window_key.startswith('weekly') and forecast is not None else None
-            if step is None or window is None:
+        latest = history[-1]
+        for window_key, window in sorted(latest['windows'].items()):
+            if not window_key.startswith('weekly'):
+                continue
+            estimate = weekly_forecast(window, latest['ts'], now)
+            if estimate is None:
+                continue
+            forecast, burn = estimate
+            step = step_reached(forecast)
+            if step is None:
                 continue
             seen_key = f'{provider_key}/{window_key}'
             last = seen.get(seen_key)
-            if last and abs(last['resetsAt'] - window['resetsAt']) < 2 and last['step'] >= step:
+            if (last and last.get('basis') == FORECAST_BASIS and
+                    abs(last['resetsAt'] - window['resetsAt']) < 2 and last['step'] >= step):
                 continue
-            seen[seen_key] = {'step': step, 'resetsAt': window['resetsAt']}
-            burn = weekly_burn_per_hour(history, window_key, window['resetsAt'], now)
-            burn_text = 'burn unknown' if burn is None else f'burning {burn}%/h'
+            seen[seen_key] = {'step': step, 'resetsAt': window['resetsAt'], 'basis': FORECAST_BASIS}
+            hours_left = (window['resetsAt'] - latest['ts']) / 3600
             lines.append(f"{provider_key} {window_key}: forecast {forecast}% at reset (past {step}%), "
-                         f"used {window['usedPct']}%, {burn_text}, "
-                         f"{(window['resetsAt'] - now) / 3600:.1f} h to reset")
+                         f"used {window['usedPct']}%, weekly average {burn:.2f}%/h, {hours_left:.1f} h to reset")
     return lines, seen

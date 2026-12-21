@@ -34,7 +34,8 @@ The plugin copies a Python guard to `$PASEO_HOME/plugin-data/usage-pacer/guard/`
 - Stops managed agents when usage reaches `stop_pct` (90% by default), newest first.
 - Labels each stopped agent `usage-guard.held=<provider>` and sends its parent one message saying not to
   restart it. Restart the agent yourself, or let whoever runs it do so, when usage allows.
-- Prints an alert when a weekly window is forecast to end at 85% or more.
+- Prints an alert when the average usage since the calendar reset projects a weekly window
+  to end at 85% or more. The dispatch cap uses the configured weekly pacing calendar.
 
 The turn-start run enforces and prints nothing. The 3-minute run also prints changes and alerts. Both go to
 `paseo plugin logs usage-pacer`. Runs start at most once every 30 seconds per trigger (turn-start runs and 3-minute runs are paced
