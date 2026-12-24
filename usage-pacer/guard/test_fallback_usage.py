@@ -119,6 +119,21 @@ class FallbackUsageGuardTests(unittest.TestCase):
         (self.home / 'usage.json').write_text(json.dumps(usage))
         self.assertEqual(self.check_claude().returncode, 2)
 
+    def test_provider_timestamp_is_independent_of_other_cached_reports(self):
+        self.paseo_reports('available', [self.window(40)])
+        usage = json.loads((self.home / 'usage.json').read_text())
+        usage['fetchedAt'] = datetime_iso(time.time() - 600)
+        usage['providers'][0]['fetchedAt'] = datetime_iso(time.time() - 600)
+        usage['providers'].append({'providerId': 'codex', 'status': 'available',
+                                   'fetchedAt': datetime_iso(time.time()),
+                                   'windows': [self.window(25)]})
+        (self.home / 'usage.json').write_text(json.dumps(usage))
+        result = subprocess.run([sys.executable, str(HERE / 'guard.py'), '--check', 'codex'],
+                                env=self.env, capture_output=True, text=True, timeout=30)
+        self.assert_allowed(result)
+        self.assertEqual(self.claude_gate()['reason'], 'invalid or stale usage')
+        self.assertNotIn('stale', self.gate()['providers']['codex']['reason'])
+
     def test_without_the_file_an_unavailable_provider_stays_closed(self):
         self.paseo_reports(None)
         self.assertEqual(self.check_claude().returncode, 2)

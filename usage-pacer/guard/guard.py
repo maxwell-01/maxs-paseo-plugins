@@ -185,7 +185,7 @@ def signal_from(usage, fetched_at, key):
 
 def provider_usage(live, key, data_dir, previous, now):
     usage = next((p for p in live['providers'] if p['providerId'] == key), {})
-    paseo_signal = signal_from(usage, live.get('fetchedAt'), key)
+    paseo_signal = signal_from(usage, usage.get('fetchedAt', live.get('fetchedAt')), key)
     if usage.get('status') == 'available':
         return paseo_signal, {}
     fallback, problem = fallback_usage(data_dir, key)

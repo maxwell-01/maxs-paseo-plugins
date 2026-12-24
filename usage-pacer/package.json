@@ -28,7 +28,7 @@
   "scripts": {
     "embed:guard": "node scripts/embed-guard.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run && python3 -m unittest discover -s guard -p 'test_*.py'"
+    "test": "vitest run && node --test guard/test_usage_reports.mjs && python3 -m unittest discover -s guard -p 'test_*.py'"
   },
   "devDependencies": {
     "@getpaseo/client": "0.13.2",
